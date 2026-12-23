@@ -26,7 +26,7 @@ property :install_dir, String, default: lazy { default_install_dir }
 property :include_dir, String, default: lazy { ::File.join(etc_dir, 'zabbix_agentd.d') }
 property :config_file, String, default: lazy { ::File.join(etc_dir, 'zabbix_agentd.conf') }
 property :userparams_config_file, String, default: lazy { ::File.join(include_dir, 'user_params.conf') }
-property :scripts_dir, String, default: lazy { default_scripts_dir }
+property :scripts_dir, String, default: lazy { ::File.join(etc_dir, 'scripts') }
 property :log_dir, String, default: lazy { default_log_dir }
 property :run_dir, String, default: lazy { default_run_dir }
 property :lock_dir, String, default: '/var/lock/subsys'
@@ -65,6 +65,15 @@ property :config, Hash, default: lazy {
     'UnsafeUserParameters' => '0',
   }.compact
 }
+property :manage_repository, [true, false], default: true
+property :manage_user, [true, false], default: true
+property :manage_service, [true, false], default: true
+property :purge_directories, [true, false], default: true
+property :purge_user_parameters, [true, false], default: false
+property :config_mode, String, default: '0644', regex: /\A0[0-7]{3}\z/
+property :config_group, String, default: 'root'
+property :windows_read_principal, String, default: 'Everyone'
+property :config_overrides, Hash, default: {}
 property :user_parameters, Array, default: []
 property :service_name, String, default: 'zabbix-agent'
 property :service_actions, Array, default: %i(enable start)
@@ -72,7 +81,7 @@ property :service_actions, Array, default: %i(enable start)
 action_class do
   include ZabbixAgent::Helpers
 
-  def install_common
+  def install_account
     if windows?
       user new_resource.user do
         not_if { new_resource.user == 'Administrator' }
@@ -91,6 +100,10 @@ action_class do
         manage_home true
       end
     end
+  end
+
+  def install_common
+    install_account if new_resource.manage_user
 
     directory new_resource.install_dir do
       owner new_resource.user unless windows? && new_resource.user == 'Administrator'
@@ -100,26 +113,29 @@ action_class do
     end
 
     directory new_resource.etc_dir do
-      owner(windows? && new_resource.user != 'Administrator' ? new_resource.user : 'root')
+      owner 'root' unless windows?
+      owner new_resource.user if windows? && new_resource.user != 'Administrator'
       group 'root' unless windows?
       mode '0755' unless windows?
-      rights :read, 'Everyone', applies_to_children: true if windows?
+      rights :read, new_resource.windows_read_principal, applies_to_children: true if windows?
       recursive true
     end
 
     directory new_resource.scripts_dir do
-      owner(windows? && new_resource.user != 'Administrator' ? new_resource.user : 'root')
+      owner 'root' unless windows?
+      owner new_resource.user if windows? && new_resource.user != 'Administrator'
       group 'root' unless windows?
       mode '0755' unless windows?
-      rights :read, 'Everyone', applies_to_children: true if windows?
+      rights :read, new_resource.windows_read_principal, applies_to_children: true if windows?
       recursive true
     end
 
     directory new_resource.include_dir do
-      owner(windows? && new_resource.user != 'Administrator' ? new_resource.user : 'root')
+      owner 'root' unless windows?
+      owner new_resource.user if windows? && new_resource.user != 'Administrator'
       group 'root' unless windows?
       mode '0755' unless windows?
-      rights :read, 'Everyone', applies_to_children: true if windows?
+      rights :read, new_resource.windows_read_principal, applies_to_children: true if windows?
       recursive true
       notifies :restart, "service[#{new_resource.service_name}]", :delayed if service_manageable?
     end
@@ -144,6 +160,7 @@ action_class do
       end
     when 'debian'
       apt_repository 'zabbix' do
+        only_if { new_resource.manage_repository }
         uri new_resource.repo_uri
         components ['main']
         key new_resource.repo_key
@@ -152,10 +169,11 @@ action_class do
       package new_resource.package_name do
         version new_resource.package_version if new_resource.package_version
         options '-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"'
-        action :upgrade
+        action(new_resource.package_version ? :install : :upgrade)
       end
     when 'rhel', 'amazon'
       yum_repository 'zabbix' do
+        only_if { new_resource.manage_repository }
         repositoryid 'zabbix'
         description 'Zabbix Official Repository'
         baseurl new_resource.repo_uri
@@ -166,7 +184,7 @@ action_class do
 
       package new_resource.package_name do
         version new_resource.package_version if new_resource.package_version
-        action :upgrade
+        action(new_resource.package_version ? :install : :upgrade)
       end
     else
       raise "Unsupported platform family for package install: #{node['platform_family']}"
@@ -239,18 +257,26 @@ action_class do
       source 'zabbix_agentd.conf.erb'
       cookbook 'zabbix-agent'
       owner 'root' unless windows?
-      group 'root' unless windows?
-      mode '0644' unless windows?
-      variables config: new_resource.config
+      group new_resource.config_group unless windows?
+      mode new_resource.config_mode unless windows?
+      variables config: new_resource.config.transform_keys(&:to_s).merge(new_resource.config_overrides.transform_keys(&:to_s))
       notifies :restart, "service[#{new_resource.service_name}]", :delayed if service_manageable?
+    end
+
+    if new_resource.user_parameters.empty? && new_resource.purge_user_parameters
+      file new_resource.userparams_config_file do
+        action :delete
+        notifies :restart, "service[#{new_resource.service_name}]", :delayed if service_manageable?
+      end
+      return
     end
 
     template new_resource.userparams_config_file do
       source 'user_params.conf.erb'
       cookbook 'zabbix-agent'
       owner 'root' unless windows?
-      group 'root' unless windows?
-      mode '0644' unless windows?
+      group new_resource.config_group unless windows?
+      mode new_resource.config_mode unless windows?
       variables user_parameters: new_resource.user_parameters
       notifies :restart, "service[#{new_resource.service_name}]", :delayed if service_manageable?
       not_if { new_resource.user_parameters.empty? }
@@ -258,14 +284,14 @@ action_class do
   end
 
   def service_manageable?
-    windows? || new_resource.install_method == 'package'
+    new_resource.manage_service && (windows? || new_resource.install_method == 'package')
   end
 
   def define_service(service_action = new_resource.service_actions)
     return unless service_manageable?
 
     service new_resource.service_name do
-      service_name 'Zabbix Agent' if windows?
+      service_name 'Zabbix Agent' if windows? && new_resource.service_name == 'zabbix-agent'
       pattern 'zabbix_agentd' unless windows?
       if windows?
         supports restart: true
@@ -298,7 +324,7 @@ end
 
 action :remove do
   service new_resource.service_name do
-    service_name 'Zabbix Agent' if windows?
+    service_name 'Zabbix Agent' if windows? && new_resource.service_name == 'zabbix-agent'
     action [:stop, :disable]
     ignore_failure true
     only_if { service_manageable? }
@@ -316,12 +342,12 @@ action :remove do
 
   apt_repository 'zabbix' do
     action :remove
-    only_if { platform_family?('debian') && new_resource.install_method == 'package' }
+    only_if { new_resource.manage_repository && platform_family?('debian') && new_resource.install_method == 'package' }
   end
 
   yum_repository 'zabbix' do
     action :remove
-    only_if { platform_family?('rhel', 'amazon') && new_resource.install_method == 'package' }
+    only_if { new_resource.manage_repository && platform_family?('rhel', 'amazon') && new_resource.install_method == 'package' }
   end
 
   file new_resource.config_file do
@@ -331,6 +357,8 @@ action :remove do
   file new_resource.userparams_config_file do
     action :delete
   end
+
+  next unless new_resource.purge_directories
 
   [new_resource.include_dir, new_resource.scripts_dir, new_resource.etc_dir, new_resource.log_dir, (windows? ? nil : new_resource.run_dir)].compact.each do |dir|
     directory dir do

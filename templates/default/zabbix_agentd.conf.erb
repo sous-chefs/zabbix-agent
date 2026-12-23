@@ -1,7 +1,9 @@
 # Do not edit
 # Created by chef zabbix_agent
-<% @config.each do |name, value| %>
-<%   unless value == nil %>
-<%=    name %>=<%= value %>
-<%   end %>
-<% end %>
+<% @config.each do |name, value| -%>
+<% entries = Array(value).compact -%>
+<% entries = [entries.join(',')] if !entries.empty? && %w(Server ServerActive ListenIP TLSAccept).include?(name) -%>
+<% entries.each do |entry| -%>
+<%= name %>=<%= { true => 1, false => 0 }.fetch(entry, entry) %>
+<% end -%>
+<% end -%>

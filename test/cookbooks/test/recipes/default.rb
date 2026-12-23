@@ -16,6 +16,7 @@ zabbix_agent 'default' do
     'ServerActive' => '127.0.0.1',
     'Timeout' => '3'
   )
+  config_overrides 'Server' => ['127.0.0.1'], 'AllowRoot' => false
   user_parameters ['test.ping,echo 1']
   action :create
 end
