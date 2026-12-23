@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## [1.1.0](https://github.com/sous-chefs/zabbix-agent/compare/v1.0.1...v1.1.0) (2026-12-23)
+
+
+### Features
+
+* configure Zabbix agent ownership and lifecycle ([#108](https://github.com/sous-chefs/zabbix-agent/issues/108)) ([a8e3b0d](https://github.com/sous-chefs/zabbix-agent/commit/a8e3b0d314cf4711d55ee1a1ca64945608573daa))
+
 ## [1.0.1](https://github.com/sous-chefs/zabbix-agent/compare/v1.0.0...v1.0.1) (2026-07-09)
 
 
