@@ -86,3 +86,26 @@ zabbix_agent 'prebuilt' do
   action :create
 end
 ```
+
+## Shared deployments
+
+Use `config_overrides` to adjust individual settings without replacing
+`config`. Set values to nil to omit them. Boolean values render as 1 or 0.
+Arrays repeat directives such as Alias and Include. Server, ServerActive,
+ListenIP and TLSAccept arrays render as comma-separated lists.
+
+On Unix, `config_group` and `config_mode` control both generated files.
+The default scripts path follows `etc_dir`. Set `purge_user_parameters`
+to true to remove a stale user parameters file when its list becomes empty.
+
+Set `manage_repository`, `manage_user` or `manage_service` to false for
+externally managed components. Supply existing accounts for directory
+ownership when disabling account creation. An explicit package version
+selects installation of that version instead of the upgrade action.
+
+Set `purge_directories` to false on removal to retain shared directories.
+The two managed configuration files are still removed.
+
+On Windows, `windows_read_principal` selects the localised group for
+directory read permissions (for example, `Todos` on Spanish Windows).
+An explicit `service_name` selects a custom service.
